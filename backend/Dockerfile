@@ -1,6 +1,14 @@
 # Base fixada por versão e digest; o Dependabot (ecossistema docker) propõe as
-# atualizações, que trazem os pacotes do Debian corrigidos (ADR 0012).
+# atualizações (ADR 0012).
 FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+
+# A imagem oficial do Python é reconstruída com atraso em relação às
+# correções de segurança do Debian (a 3.12.16 ainda vinha com o openssl
+# 3.5.9). Aplica as atualizações já publicadas no build: o resultado depende
+# do dia do build, o que é aceito em troca de não esperar o upstream.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /uvx /usr/local/bin/
 
