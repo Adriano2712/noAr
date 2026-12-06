@@ -1,5 +1,8 @@
 # NoAr
 
+[![CI](https://github.com/Adriano2712/noAr/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Adriano2712/noAr/actions/workflows/ci.yml)
+[![Security](https://github.com/Adriano2712/noAr/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/Adriano2712/noAr/actions/workflows/security.yml)
+
 NoAr verifica sites e APIs em intervalos regulares, guarda o histórico, abre
 incidentes quando algo cai, avisa por e-mail, Telegram e webhook, e publica
 uma página de status. É multiusuário: cada conta enxerga apenas os seus
@@ -128,13 +131,20 @@ parênteses.
 | `task web:generate-types` | Regenera `web/lib/api/schema.d.ts` a partir do OpenAPI da API; requer `task up` |
 | `task ci` | Roda tudo que a CI roda: lint + tipos + testes, backend e frontend |
 
-## Adicionando uma dependência no frontend
+## Adicionando uma dependência
 
-`npm install` no host não é suficiente: o `web` roda em Docker com
-`node_modules` num volume anônimo, criado uma vez a partir do `Dockerfile`.
-Depois de instalar no host, rode também `docker compose exec web npm install`
-(ou `docker compose up -d --build web` para reconstruir a imagem) para o
-container enxergar o pacote novo.
+Os containers de dev rodam sem root e não instalam nada sozinhos (ver
+[ADR 0012](docs/adr/0012-seguranca-no-ci.md)): o venv do backend é só
+leitura e a imagem do frontend não traz npm. Depois de instalar no host
+(`uv add` em `backend/`, `npm install` em `web/`), reconstrua o serviço:
+
+```bash
+docker compose up -d --build api worker   # backend
+docker compose up -d --build --renew-anon-volumes web   # frontend
+```
+
+O `--renew-anon-volumes` recria o volume anônimo de `node_modules`, que
+senão continuaria com o conteúdo da imagem anterior.
 
 ## Estrutura do repositório
 
@@ -143,6 +153,7 @@ backend/    api (FastAPI) e worker, mesma base de código Python
 web/        frontend Next.js
 demo-target/   página estática servida pelo serviço demo-target
 docs/adr/   decisões de arquitetura (ADRs)
+docs/security/   triagens do workflow de segurança
 ```
 
 ## Autenticação
@@ -175,6 +186,25 @@ privados/loopback/link-local resolvidos na hora (ver
 [ADR 0005](docs/adr/0005-protecao-basica-contra-ssrf.md)); a guarda ainda não
 fecha a janela de DNS rebinding, documentado na própria ADR como
 endurecimento futuro.
+
+Além disso, o workflow [`Security`](.github/workflows/security.yml) roda a
+cada push na `main`, a cada pull request e toda segunda-feira:
+
+| Verificação | Ferramenta |
+|---|---|
+| Padrões inseguros no código (OWASP Top Ten) | Semgrep |
+| Segredos no repositório e em todo o histórico | Gitleaks |
+| Dependências de produção com CVE | pip-audit e npm audit |
+| Dockerfiles e imagens construídas | Trivy |
+| Atualização semanal de dependências, imagens e actions | Dependabot |
+
+As actions são fixadas por SHA, as imagens por digest, e os containers rodam
+sem root. A primeira execução achou e corrigiu dependências vulneráveis,
+containers rodando como root e pacotes do sistema desatualizados; a triagem
+de cada achado está em [`docs/security/triagem-2026-12.md`](docs/security/triagem-2026-12.md)
+e as decisões no [ADR 0012](docs/adr/0012-seguranca-no-ci.md).
+
+Para reportar uma vulnerabilidade, veja o [`SECURITY.md`](SECURITY.md).
 
 ## Limitações conhecidas
 
