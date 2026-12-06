@@ -6,8 +6,11 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /uvx /usr/local/bin/
 
 WORKDIR /app
 
+# UV_NO_CACHE: o cache do uv não vai para a imagem (antes ficava em
+# /root/.cache/uv, com uma segunda cópia de cada pacote).
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_LINK_MODE=copy \
+    UV_NO_CACHE=1 \
     PYTHONUNBUFFERED=1
 
 COPY pyproject.toml uv.lock ./
