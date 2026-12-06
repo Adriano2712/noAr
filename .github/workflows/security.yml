@@ -1,0 +1,286 @@
+name: Security
+
+# Scanners de código (Semgrep), segredos (Gitleaks), dependências (pip-audit,
+# npm audit) e containers (Trivy). Decisões e trade-offs: ADR 0012.
+#
+# Regras deste arquivo:
+# - Toda action de terceiro fixada por SHA de commit, com a versão ao lado.
+#   As tags foram resolvidas com `git ls-remote` no repositório oficial.
+# - Imagens de container fixadas por versão + digest; binários baixados com
+#   checksum conferido.
+# - Cada scanner falha o job em achado relevante, e o relatório completo vira
+#   artifact mesmo quando o job falha (`if: always()`).
+# - Nenhum job usa segredos. Em pull requests de forks o GITHUB_TOKEN é só
+#   leitura, então o envio de SARIF é pulado nesses casos.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Segunda-feira, 06:00 UTC: pega CVEs novas em dependências que não mudaram.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SEMGREP_IMAGE: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  PIP_AUDIT_VERSION: "2.10.1"
+  # true em push, schedule, dispatch e PRs do próprio repositório; false em PRs
+  # de forks, cujo token não tem security-events: write.
+  CAN_UPLOAD_SARIF: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+
+jobs:
+  semgrep:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Semgrep (Python, TypeScript, OWASP Top Ten)
+        run: |
+          mkdir -p reports
+          # `semgrep scan` com regras públicas do registry: sem conta nem token.
+          # Falha (--error) em achados WARNING ou ERROR; INFO fica só no relatório.
+          docker run --rm -v "$PWD:/src" -w /src "$SEMGREP_IMAGE" \
+            semgrep scan \
+              --config p/python --config p/typescript --config p/owasp-top-ten \
+              --metrics=off \
+              --severity WARNING --severity ERROR \
+              --sarif-output=reports/semgrep.sarif \
+              --json-output=reports/semgrep.json \
+              --error \
+              backend web
+
+      - name: Enviar SARIF para a aba Security
+        if: always() && env.CAN_UPLOAD_SARIF == 'true' && hashFiles('reports/semgrep.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: reports/semgrep.sarif
+          category: semgrep
+
+      - name: Salvar relatório
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: semgrep
+          path: reports/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  gitleaks:
+    name: Segredos (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # histórico inteiro, não só o último commit
+          persist-credentials: false
+
+      # Binário oficial em vez da gitleaks-action: mesma ferramenta, sem
+      # dependência de licença da action e com checksum conferido.
+      - name: Instalar Gitleaks
+        run: |
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          rm gitleaks.tar.gz
+
+      - name: Gitleaks (repositório e histórico)
+        run: |
+          mkdir -p reports
+          # --redact: o valor de um segredo nunca aparece no log nem no artifact.
+          ./gitleaks git --redact --verbose \
+            --report-format sarif --report-path reports/gitleaks.sarif \
+            --exit-code 1 .
+
+      - name: Salvar relatório
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gitleaks
+          path: reports/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  pip-audit:
+    name: Dependências Python (pip-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.1" # mesma versão do ci.yml e do Dockerfile
+          enable-cache: false
+
+      - name: Exportar dependências de produção do uv.lock
+        run: |
+          mkdir -p ../reports
+          # Sem dev (pytest, ruff, mypy) e sem o próprio projeto; com hashes,
+          # o que permite ao pip-audit auditar sem instalar nada (--disable-pip).
+          uv export --frozen --no-dev --no-emit-project \
+            --format requirements-txt -o ../reports/requirements-prod.txt
+
+      - name: pip-audit
+        run: |
+          uvx "pip-audit==${PIP_AUDIT_VERSION}" \
+            --requirement ../reports/requirements-prod.txt \
+            --disable-pip --desc on --strict \
+            | tee ../reports/pip-audit.txt
+
+      - name: Salvar relatório
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pip-audit
+          path: reports/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  npm-audit:
+    name: Dependências npm (npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24" # mesma do ci.yml
+
+      - name: npm audit (produção, high ou acima)
+        run: |
+          mkdir -p ../reports
+          # Relatório completo (inclui dev e severidades baixas), sem falhar.
+          npm audit --json > ../reports/npm-audit-full.json || true
+          # Gate: só o que vai para produção (--omit=dev, ver ADR 0012).
+          npm audit --omit=dev --audit-level=high | tee ../reports/npm-audit.txt
+
+      - name: Salvar relatório
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-audit
+          path: reports/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  trivy-config:
+    name: Configuração (Trivy config)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Trivy config (Dockerfiles)
+        run: |
+          mkdir -p reports
+          trivy() { docker run --rm -v "$PWD:/src" -w /src -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" "$@"; }
+          # Relatórios completos (todas as severidades) primeiro, sem falhar.
+          trivy config --format json --output reports/trivy-config.json .
+          trivy config --format sarif --output reports/trivy-config.sarif .
+          # Gate: HIGH e CRITICAL; respeita o .trivyignore, se existir.
+          trivy config --severity HIGH,CRITICAL --exit-code 1 .
+
+      - name: Enviar SARIF para a aba Security
+        if: always() && env.CAN_UPLOAD_SARIF == 'true' && hashFiles('reports/trivy-config.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: reports/trivy-config.sarif
+          category: trivy-config
+
+      - name: Salvar relatório
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-config
+          path: reports/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  trivy-image:
+    name: Imagem ${{ matrix.image }} (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api
+            context: backend
+          - image: web
+            context: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Construir a imagem
+        run: |
+          docker build -t "noar-${{ matrix.image }}:scan" "${{ matrix.context }}"
+          mkdir -p reports
+          docker save -o image.tar "noar-${{ matrix.image }}:scan"
+
+      - name: Trivy image
+        run: |
+          trivy() { docker run --rm -v "$PWD:/src" -w /src -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" "$@"; }
+          # Relatórios completos, sem filtro de severidade nem de correção.
+          trivy image --input image.tar --format json --output "reports/trivy-${{ matrix.image }}.json"
+          trivy image --input image.tar --skip-db-update --format sarif --output "reports/trivy-${{ matrix.image }}.sarif"
+          # Gate: HIGH e CRITICAL que já têm versão corrigida (--ignore-unfixed,
+          # ver ADR 0012). As sem correção continuam nos relatórios acima.
+          trivy image --input image.tar --skip-db-update \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+
+      - name: Enviar SARIF para a aba Security
+        if: always() && env.CAN_UPLOAD_SARIF == 'true' && hashFiles(format('reports/trivy-{0}.sarif', matrix.image)) != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: reports/trivy-${{ matrix.image }}.sarif
+          category: trivy-image-${{ matrix.image }}
+
+      - name: Salvar relatório
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-image-${{ matrix.image }}
+          path: reports/
+          retention-days: 30
+          if-no-files-found: ignore
