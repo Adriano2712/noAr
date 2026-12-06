@@ -1,0 +1,20 @@
+# Configuração do Gitleaks (ADR 0012). Usa todas as regras padrão e só
+# adiciona exceções pontuais, cada uma com motivo e data de revisão.
+# O Gitleaks lê este arquivo sozinho a partir da raiz do repositório.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+# Falso positivo (triagem T1/T2, 2026-12-06): chave JWT fixa usada só pelo
+# pytest para montar Settings() sem um .env. Nunca existiu em provedor nenhum;
+# produção usa a chave gerada pelo Render (render.yaml, generateValue).
+# As três condições valem juntas (AND): só essa regra, só esses dois arquivos
+# de teste e só esse valor exato. Uma chave real nesses arquivos continua
+# sendo apontada.
+# Revisar em: 2027-06-06, ou antes se os conftest mudarem de lugar.
+description = "Chave JWT de teste nos conftest do backend"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^backend/tests/(alerts/)?conftest\.py$''']
+regexes = ['''^test-secret-key-at-least-32-bytes-long$''']
