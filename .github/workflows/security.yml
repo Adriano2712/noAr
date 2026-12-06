@@ -25,6 +25,12 @@ on:
 permissions:
   contents: read
 
+# Sem `shell: bash` explícito o GitHub usa `bash -e` sem pipefail, e um
+# `scanner | tee relatorio` passaria verde mesmo com o scanner falhando.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: security-${{ github.ref }}
   cancel-in-progress: true
