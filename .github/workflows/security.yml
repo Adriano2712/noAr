@@ -266,6 +266,22 @@ jobs:
           mkdir -p reports
           docker save -o image.tar "noar-${{ matrix.image }}:scan"
 
+      - name: A imagem não roda como root
+        run: |
+          uid=$(docker run --rm --entrypoint id "noar-${{ matrix.image }}:scan" -u)
+          echo "uid do processo: $uid"
+          test "$uid" != "0"
+
+      # Sem root e com o venv só leitura, a API ainda precisa carregar: pega
+      # erro de permissão ou de caminho antes do deploy no Render.
+      - name: A API carrega dentro da imagem
+        if: matrix.image == 'api'
+        run: |
+          docker run --rm \
+            -e DATABASE_URL=postgresql+asyncpg://ci:ci@localhost:5432/ci \
+            -e API_SECRET_KEY=ci-only-secret-key-at-least-32-bytes-long \
+            "noar-api:scan" python -c "import noar.api.main, noar.worker.main; print('ok')"
+
       - name: Trivy image
         run: |
           trivy() { docker run --rm -v "$PWD:/src" -w /src -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" "$@"; }
