@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from noar.api.routers import auth, monitors, realtime, status
+from noar.api.security_headers import SecurityHeadersMiddleware
 from noar.core.config import get_settings
 from noar.realtime.hub import hub
 from noar.realtime.listener import run_listener
@@ -39,6 +40,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="NoAr API", lifespan=lifespan)
 
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins_list,

@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import PostgresDsn
+from pydantic import Field, PostgresDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,7 +12,10 @@ class Settings(BaseSettings):
 
     database_url: PostgresDsn
 
-    api_secret_key: str
+    # Signs the JWTs (HS256). A short key can be brute-forced offline from any
+    # token, so startup refuses anything under 32 characters; Render's
+    # generateValue produces a 256-bit one.
+    api_secret_key: str = Field(min_length=32)
     api_port: int = 8000
     access_token_expire_minutes: int = 60 * 24
     # Comma-separated: the Next.js dev server (docker-compose) and the port
