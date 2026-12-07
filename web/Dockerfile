@@ -2,7 +2,7 @@
 # Vercel. Base fixada por versão e digest, atualizada pelo Dependabot.
 
 # Estágio 1: instala as dependências. É o único lugar onde o npm é usado.
-FROM node:24.23.0-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS deps
+FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -11,7 +11,7 @@ RUN npm ci
 # deles, e o npm embutido na imagem oficial traz um `tar` com CVEs HIGH cuja
 # correção só existe numa major que o npm ainda não adotou (ADR 0012).
 # Dependência nova = rebuild: `docker compose up -d --build web`.
-FROM node:24.23.0-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
+FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
