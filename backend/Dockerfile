@@ -1,6 +1,6 @@
 # Base fixada por versão e digest; o Dependabot (ecossistema docker) propõe as
 # atualizações (ADR 0012).
-FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 # A imagem oficial do Python é reconstruída com atraso em relação às
 # correções de segurança do Debian (a 3.12.16 ainda vinha com o openssl
