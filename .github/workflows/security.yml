@@ -75,7 +75,7 @@ jobs:
 
       - name: Enviar SARIF para a aba Security
         if: always() && env.CAN_UPLOAD_SARIF == 'true' && hashFiles('reports/semgrep.sarif') != ''
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: reports/semgrep.sarif
           category: semgrep
@@ -226,7 +226,7 @@ jobs:
 
       - name: Enviar SARIF para a aba Security
         if: always() && env.CAN_UPLOAD_SARIF == 'true' && hashFiles('reports/trivy-config.sarif') != ''
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: reports/trivy-config.sarif
           category: trivy-config
@@ -295,7 +295,7 @@ jobs:
 
       - name: Enviar SARIF para a aba Security
         if: always() && env.CAN_UPLOAD_SARIF == 'true' && hashFiles(format('reports/trivy-{0}.sarif', matrix.image)) != ''
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: reports/trivy-${{ matrix.image }}.sarif
           category: trivy-image-${{ matrix.image }}
